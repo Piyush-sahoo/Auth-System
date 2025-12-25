@@ -1,0 +1,156 @@
+// Prisma Schema for AuthForge
+// Production-ready authentication system
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ========================================
+// USER MODEL
+// ========================================
+model User {
+  id                String    @id @default(uuid())
+  email             String    @unique
+  emailVerified     Boolean   @default(false) @map("email_verified")
+  phoneEncrypted    String?   @map("phone_encrypted") // AES-256 encrypted
+  
+  // Password (NULL for OAuth-only users)
+  passwordHash      String?   @map("password_hash")
+  salt              String?
+  
+  // Profile
+  name              String?
+  avatarUrl         String?   @map("avatar_url")
+  
+  // MFA Settings
+  mfaEnabled        Boolean   @default(false) @map("mfa_enabled")
+  mfaSecret         String?   @map("mfa_secret") // Encrypted TOTP secret
+  backupCodes       String[]  @default([]) @map("backup_codes") // Hashed codes
+  
+  // Security
+  loginAttempts     Int       @default(0) @map("login_attempts")
+  lockoutUntil      DateTime? @map("lockout_until")
+  passwordChangedAt DateTime  @default(now()) @map("password_changed_at")
+  
+  // Role & Status
+  role              Role      @default(USER)
+  status            UserStatus @default(ACTIVE)
+  
+  // Timestamps
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+  
+  // Relations
+  oauthAccounts     OAuthAccount[]
+  refreshTokens     RefreshToken[]
+  sessions          Session[]
+  auditLogs         AuditLog[]
+
+  @@map("users")
+}
+
+// ========================================
+// OAUTH ACCOUNTS (for social login)
+// ========================================
+model OAuthAccount {
+  id                String    @id @default(uuid())
+  userId            String    @map("user_id")
+  provider          String    // google, github, etc.
+  providerAccountId String    @map("provider_account_id")
+  accessToken       String?   @map("access_token")
+  refreshToken      String?   @map("refresh_token")
+  expiresAt         DateTime? @map("expires_at")
+  
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+  
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("oauth_accounts")
+}
+
+// ========================================
+// REFRESH TOKENS
+// ========================================
+model RefreshToken {
+  id          String    @id @default(uuid())
+  userId      String    @map("user_id")
+  tokenHash   String    @map("token_hash") // SHA-256 hash of token
+  deviceInfo  Json?     @map("device_info") // {ip, userAgent, deviceType}
+  expiresAt   DateTime  @map("expires_at")
+  revoked     Boolean   @default(false)
+  revokedAt   DateTime? @map("revoked_at")
+  
+  createdAt   DateTime  @default(now()) @map("created_at")
+  
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([tokenHash])
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+// ========================================
+// SESSIONS (for device management)
+// ========================================
+model Session {
+  id            String    @id @default(uuid())
+  userId        String    @map("user_id")
+  deviceName    String?   @map("device_name")
+  ipAddress     String?   @map("ip_address")
+  userAgent     String?   @map("user_agent")
+  location      Json?     // {city, country, lat, lng}
+  lastActiveAt  DateTime  @default(now()) @map("last_active_at")
+  
+  createdAt     DateTime  @default(now()) @map("created_at")
+  
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+// ========================================
+// AUDIT LOGS
+// ========================================
+model AuditLog {
+  id          String    @id @default(uuid())
+  userId      String?   @map("user_id")
+  eventType   String    @map("event_type") // login.success, login.failed, etc.
+  ipAddress   String?   @map("ip_address")
+  userAgent   String?   @map("user_agent")
+  metadata    Json?     // Additional event data
+  success     Boolean   @default(true)
+  
+  createdAt   DateTime  @default(now()) @map("created_at")
+  
+  user        User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([eventType])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// ========================================
+// ENUMS
+// ========================================
+enum Role {
+  USER
+  MODERATOR
+  ADMIN
+  SUPER_ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  DELETED
+  PENDING_VERIFICATION
+}

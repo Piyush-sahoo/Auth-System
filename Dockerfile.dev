@@ -1,0 +1,43 @@
+# ========================================
+# 🛡️ AuthForge Development Dockerfile
+# With hot-reload and auto-migrations
+# ========================================
+
+FROM node:20-slim
+
+WORKDIR /app
+
+# Install OpenSSL and other dependencies for Prisma
+RUN apt-get update && apt-get install -y \
+    openssl \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy package files
+COPY package*.json ./
+COPY prisma ./prisma/
+
+# Install ALL dependencies (including devDependencies)
+RUN npm install
+
+# Generate Prisma client
+RUN npx prisma generate
+
+# Copy source code
+COPY src ./src
+
+# Expose port
+EXPOSE 3000
+
+# Create startup script that runs migrations and starts the server
+RUN echo '#!/bin/sh' > /app/start.sh && \
+    echo 'echo "⏳ Waiting for database..."' >> /app/start.sh && \
+    echo 'sleep 5' >> /app/start.sh && \
+    echo 'echo "🔄 Running database migrations..."' >> /app/start.sh && \
+    echo 'npx prisma db push --accept-data-loss' >> /app/start.sh && \
+    echo 'echo "🚀 Starting AuthForge API..."' >> /app/start.sh && \
+    echo 'npm run dev' >> /app/start.sh && \
+    chmod +x /app/start.sh
+
+# Start with the startup script
+CMD ["/bin/sh", "/app/start.sh"]

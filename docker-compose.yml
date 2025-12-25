@@ -1,0 +1,142 @@
+version: '3.8'
+
+services:
+  # ======== AUTH API ========
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    container_name: authforge-api
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=development
+      - PORT=3000
+      - DATABASE_URL=postgresql://authforge:authforge_secret@postgres:5432/authforge_db?schema=public
+      - REDIS_URL=redis://redis:6379
+      - JWT_ACCESS_SECRET=dev-access-secret-change-in-production-to-something-long-and-random-64chars
+      - JWT_REFRESH_SECRET=dev-refresh-secret-change-in-production-to-something-long-and-random-64chars
+      - JWT_ACCESS_EXPIRY=15m
+      - JWT_REFRESH_EXPIRY=7d
+      - COOKIE_SECRET=dev-cookie-secret-change-in-production
+      - COOKIE_DOMAIN=localhost
+      - COOKIE_SECURE=false
+      - SMTP_HOST=mailhog
+      - SMTP_PORT=1025
+      - SMTP_SECURE=false
+      - EMAIL_FROM=noreply@authforge.local
+      - FRONTEND_URL=http://localhost:5173
+      - ENABLE_MFA=true
+      - ENABLE_OAUTH_GOOGLE=true
+      - ENABLE_RATE_LIMITING=true
+      - ENABLE_AUDIT_LOGGING=true
+      - BCRYPT_ROUNDS=12
+      - MAX_LOGIN_ATTEMPTS=5
+      - LOCKOUT_DURATION_MINUTES=15
+      - OTP_EXPIRY_MINUTES=5
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    volumes:
+      - ./src:/app/src
+      - ./prisma:/app/prisma
+    networks:
+      - authforge-network
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000/health', (r) => process.exit(r.statusCode === 200 ? 0 : 1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  # ======== POSTGRESQL DATABASE ========
+  postgres:
+    image: postgres:16-alpine
+    container_name: authforge-postgres
+    environment:
+      POSTGRES_USER: authforge
+      POSTGRES_PASSWORD: authforge_secret
+      POSTGRES_DB: authforge_db
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5433:5432"
+    networks:
+      - authforge-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U authforge -d authforge_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ======== REDIS CACHE ========
+  redis:
+    image: redis:7-alpine
+    container_name: authforge-redis
+    command: redis-server --appendonly yes --maxmemory 128mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6380:6379"
+    networks:
+      - authforge-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ======== ADMINER (Database UI) ========
+  adminer:
+    image: adminer:latest
+    container_name: authforge-adminer
+    ports:
+      - "8081:8080"
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres
+    depends_on:
+      - postgres
+    networks:
+      - authforge-network
+
+  # ======== MAILHOG (Email Testing) ========
+  mailhog:
+    image: mailhog/mailhog:latest
+    container_name: authforge-mailhog
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+    networks:
+      - authforge-network
+
+  # ======== FRONTEND (React) ========
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: authforge-frontend
+    ports:
+      - "5173:5173"
+    environment:
+      - VITE_API_URL=http://localhost:3000
+    volumes:
+      - ./frontend/src:/app/src
+      - ./frontend/public:/app/public
+    depends_on:
+      - api
+    networks:
+      - authforge-network
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+
+networks:
+  authforge-network:
+    driver: bridge
+
