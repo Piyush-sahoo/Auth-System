@@ -571,8 +571,8 @@ docker-compose -f docker-compose.prod.yml up -d
 
 ## 📄 License
 
-MIT © Your Name
+MIT © Piyush Sahoo
 
 ---
 
-**Built with ❤️ to teach authentication the right way**
+**Built with ❤️ by Piyush**
